@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Company search | FileSure</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:#f5f7fa;--card:#fff;--ink:#14213d;--mute:#56627a;--line:#d9dfe9;--blue:#1d4ed8;--hit:#fde68a;--ok:#166534;--bad:#b42318;--warn:#92580a;--gone:#5b4b9a}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1524;--card:#172033;--ink:#e8edf7;--mute:#9daac2;--line:#2c3850;--blue:#8fb0ff;--hit:#6b5310;--ok:#6fd492;--bad:#ff8f85;--warn:#f0b962;--gone:#b9a9f5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Public Sans",system-ui,sans-serif}
+main,header,footer{max-width:760px;margin:auto;padding:0 16px}
+header{padding-top:40px}
+h1{font-size:clamp(1.6rem,5vw,2.25rem);line-height:1.15;margin:0 0 8px;letter-spacing:-.02em}
+p{margin:0 0 12px}.mute,footer{color:var(--mute)}
+input,select,button{font:inherit;color:inherit}
+.bar{position:sticky;top:0;background:var(--bg);padding:12px 0;z-index:1}
+#q{width:100%;padding:16px 18px;font-size:1.1rem;background:var(--card);border:2px solid var(--ink);border-radius:10px}
+.filters{display:flex;gap:8px;margin-top:8px}
+select{flex:1;min-width:0;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:8px}
+button{cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+ul{list-style:none;margin:0;padding:0}
+#list{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+#list:empty{display:none}
+li{padding:18px;border-top:1px solid var(--line);overflow-wrap:anywhere}li:first-child{border:0}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:start}
+h2{font-size:1.08rem;margin:0;line-height:1.35}
+.status{font-size:.85rem;font-weight:700;white-space:nowrap}
+.Active{color:var(--ok)}.Strike{color:var(--bad)}.Under{color:var(--warn)}.Amalgamated{color:var(--gone)}
+mark{background:var(--hit);color:inherit;border-radius:2px}
+.old{color:var(--mute);font-size:.93rem}
+dl{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px 16px;margin:12px 0 0}
+dt{font-size:.8rem;color:var(--mute)}dd{margin:0;font-weight:500}
+.cin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-variant-numeric:tabular-nums;letter-spacing:.03em}
+.cin button{font-size:.8rem;padding:2px 10px;letter-spacing:0}
+.twin{font-size:.85rem;color:var(--warn);margin:8px 0 0}
+#note{margin:8px 0 12px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 16px}
+.chips button{max-width:100%;text-align:left;overflow-wrap:anywhere}
+#more{display:block;margin:16px auto}#more[hidden]{display:none}
+footer{font-size:.85rem;padding-top:32px;padding-bottom:32px}
+@media (max-width:520px){header{padding-top:24px}dl{grid-template-columns:1fr 1fr}li{padding:16px}}
+</style>
+</head>
+<body>
+<header>
+<h1>Find a company</h1>
+<p class="mute">Search by current name, old name or company number. Close spellings work too.</p>
+</header>
+<main>
+<div class="bar">
+<input id="q" type="search" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Company name or number" placeholder="Company name or number">
+<div class="filters">
+<select id="state" aria-label="State"><option value="">All states</option></select>
+<select id="status" aria-label="Status"><option value="">All statuses</option></select>
+</div>
+</div>
+<div id="note" aria-live="polite">Loading companies…</div>
+<ul id="list"></ul>
+<button id="more" hidden>Show more</button>
+</main>
+<footer>Demo data: all companies listed here are made up.</footer>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const SUFFIX=['private','limited','pvt','ltd'];
+const words=s=>s.toLowerCase().replace(/&/g,' and ').split(/[^a-z0-9]+/).filter(Boolean);
+let data=[],limit=20;
+
+function parseCSV(text){
+  const rows=[];let row=[],cell='',quoted=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(quoted){if(c=='"'){if(text[i+1]=='"'){cell+='"';i++}else quoted=false}else cell+=c}
+    else if(c=='"')quoted=true;
+    else if(c==','){row.push(cell);cell=''}
+    else if(c=='\n'){row.push(cell);rows.push(row);row=[];cell=''}
+    else if(c!='\r')cell+=c}
+  if(cell||row.length){row.push(cell);rows.push(row)}
+  const head=rows.shift().map(h=>h.replace('\uFEFF','').trim());
+  return rows.filter(r=>r.length==head.length).map(r=>Object.fromEntries(head.map((h,i)=>[h,r[i].trim()])));
+}
+
+// Edit distance; two swapped letters count as one mistake
+function dist(a,b){
+  const d=[...Array(a.length+1)].map((_,i)=>[i]);
+  for(let j=1;j<=b.length;j++)d[0][j]=j;
+  for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++){
+    d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]!=b[j-1]));
+    if(i>1&&j>1&&a[i-1]==b[j-2]&&a[i-2]==b[j-1])d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1);
+  }
+  return d[a.length][b.length];
+}
+const allowed=w=>w.length<4?0:w.length<7?1:2;
+
+function wordScore(q,w,loose){
+  if(q==w)return 1;
+  if(w.startsWith(q))return .9;
+  if(q.length>2&&w.includes(q))return .75;
+  const max=allowed(q)+(loose&&q.length>2?1:0);
+  if(!max)return 0;
+  const d=Math.min(dist(q,w),dist(q,w.slice(0,q.length))+.5);
+  return d<=max?.8-d*.15:0;
+}
+
+// Ignore "Private Limited", including partly typed or misspelt forms
+const isSuffix=w=>SUFFIX.some(s=>w==s||(w.length>2&&s.startsWith(w))||(w.length>4&&dist(w,s)<=1));
+
+function nameScore(q,name,loose){
+  if(!name)return {score:0};
+  const ws=words(name).filter(w=>!SUFFIX.includes(w)),hits=new Set();
+  let total=0,missed=0;
+  for(const t of q){
+    let best=0,at='';
+    for(const w of ws){const s=wordScore(t,w,loose);if(s>best){best=s;at=w}}
+    if(best){total+=best;hits.add(at)}
+    else if(q.length>1&&dist(t,'india')<=1)total+=.6; // "India" is optional, so near-twins still show
+    else missed++;
+  }
+  if(!missed)return {score:total/q.length-.01*Math.max(0,ws.length-q.length),hits};
+  // Handles missing or extra spaces, e.g. "blue peak"
+  const a=q.join(''),b=ws.join('');
+  if(a.length>4&&b.includes(a))return {score:.7,hits:new Set(ws)};
+  return {score:0};
+}
+
+function numberScore(n,cin){
+  if(cin==n)return 2;
+  if(cin.includes(n))return 1;
+  if(n.length>=19){const d=dist(n,cin);if(d<=2)return .8-d*.1}
+  return 0;
+}
+
+function search(raw,loose){
+  const compact=raw.replace(/[^a-z0-9]/gi,'').toUpperCase();
+  const isNum=/^([UL]\d{2}|\d{4})[A-Z0-9]*$/.test(compact);
+  let q=words(raw).slice(0,12);
+  const core=q.filter(w=>!isSuffix(w));
+  if(!raw.trim())return data.map(c=>({c,score:0}));
+  if(!isNum&&!core.length)return [];
+  return data.map(c=>{
+    if(isNum)return {c,score:numberScore(compact,c.company_number),num:compact};
+    const now=nameScore(core,c.name,loose),old=nameScore(core,c.old_name,loose);
+    return old.score*.95>now.score?{c,score:old.score*.95,hits:old.hits,viaOld:true}:{c,score:now.score,hits:now.hits};
+  }).filter(r=>r.score>0).sort((a,b)=>b.score-a.score||(b.c.status=='Active')-(a.c.status=='Active')||a.c.name.localeCompare(b.c.name));
+}
+
+const mark=(text,hits)=>text.split(/([A-Za-z0-9]+)/).map(p=>hits&&hits.has(p.toLowerCase())?`<mark>${esc(p)}</mark>`:esc(p)).join('');
+const money=n=>{n=+n;return n>=1e7?`₹${+(n/1e7).toFixed(2)} crore`:`₹${+(n/1e5).toFixed(2)} lakh`};
+const date=s=>new Date(s+'T00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
+const twinKey=c=>words(c.name).filter(w=>!SUFFIX.includes(w)&&w!='india').join(' ');
+
+function card({c,hits,viaOld,num}){
+  let cin=esc(c.company_number);
+  if(num&&cin.includes(num))cin=cin.replace(num,`<mark>${num}</mark>`);
+  return `<li><div class="top"><h2>${mark(c.name,viaOld?null:hits)}</h2><span class="status ${c.status.split(' ')[0]}">${esc(c.status)}</span></div>
+  ${c.old_name?`<div class="old">${viaOld?'Matched old name: ':'Formerly '}${mark(c.old_name,viaOld?hits:null)}</div>`:''}
+  <dl><div><dt>State</dt><dd>${esc(c.state)}</dd></div><div><dt>Incorporated</dt><dd>${date(c.incorporated)}</dd></div><div><dt>Paid-up capital</dt><dd>${money(c.paid_up_capital_inr)}</dd></div></dl>
+  <div class="cin"><span>${cin}</span><button data-copy="${esc(c.company_number)}">Copy number</button></div>
+  ${c.twins>1?`<p class="twin">${c.twins} companies have near-identical names. Check the state and number.</p>`:''}</li>`;
+}
+
+const chip=(label,q)=>`<button data-q="${esc(q)}">${esc(label)}</button>`;
+
+function render(){
+  const raw=$('q').value.trim(),st=$('state').value,status=$('status').value;
+  const all=search(raw),found=all.filter(r=>(!st||r.c.state==st)&&(!status||r.c.status==status));
+  const short=raw.length>50?raw.slice(0,50)+'…':raw;
+  history.replaceState(null,'',raw||st||status?'?'+new URLSearchParams({q:raw,state:st,status}):location.pathname);
+  let note='';
+  if(!raw&&!st&&!status){
+    const old=data.find(c=>c.old_name),any=data[1]||data[0];
+    note=`<p class="mute">${data.length} companies. Try one of these:</p><div class="chips">${chip('A misspelt name: Bluepeek Sofware','Bluepeek Sofware')}${old?chip('An old name: '+old.old_name,old.old_name):''}${chip('A company number: '+any.company_number,any.company_number)}</div>`;
+    $('list').innerHTML='';$('more').hidden=true;$('note').innerHTML=note;return;
+  }
+  if(found.length){
+    note=`<p class="mute">${found.length} ${found.length==1?'company':'companies'}${raw?` for “${esc(short)}”, best match first`:''}</p>`;
+  }else{
+    note=`<h2>No company found${raw?` for “${esc(short)}”`:''}</h2>`;
+    if(all.length&&(st||status))note+=`<p>${all.length} ${all.length==1?'match is':'matches are'} hidden by your filters.</p><button data-clear>Clear filters</button>`;
+    else{
+      const near=[...new Set(search(raw,true).slice(0,8).map(r=>r.viaOld?r.c.old_name:r.c.name))].slice(0,3);
+      if(near.length)note+=`<p>Did you mean:</p><div class="chips">${near.map(n=>chip(n,n)).join('')}</div>`;
+      note+=`<p class="mute">Try just the first word or two of the name, an old name, or the last 6 digits of the company number.</p><button data-q="">Start again</button>`;
+    }
+  }
+  $('note').innerHTML=note;
+  $('list').innerHTML=found.slice(0,limit).map(card).join('');
+  $('more').hidden=found.length<=limit;
+}
+
+const reset=()=>{limit=20;render()};
+$('q').addEventListener('input',reset);
+$('state').onchange=$('status').onchange=reset;
+$('more').onclick=()=>{limit+=20;render()};
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.q!==undefined){$('q').value=b.dataset.q;$('state').value=$('status').value='';reset();scrollTo(0,0)}
+  if(b.dataset.clear!==undefined){$('state').value=$('status').value='';reset()}
+  if(b.dataset.copy)navigator.clipboard.writeText(b.dataset.copy).then(()=>b.textContent='Copied',()=>b.textContent='Copy failed');
+});
+
+fetch('companies.csv').then(r=>{if(!r.ok)throw 0;return r.text()}).then(t=>{
+  data=parseCSV(t);
+  const counts={};data.forEach(c=>counts[twinKey(c)]=(counts[twinKey(c)]||0)+1);
+  data.forEach(c=>c.twins=counts[twinKey(c)]);
+  for(const [id,key] of [['state','state'],['status','status']])
+    [...new Set(data.map(c=>c[key]))].sort().forEach(v=>$(id).add(new Option(v,v)));
+  const p=new URLSearchParams(location.search);
+  for(const id of ['q','state','status'])$(id).value=p.get(id)||'';
+  render();
+}).catch(()=>{$('note').textContent=location.protocol=='file:'?'This page was opened as a file, so the browser cannot read the company list. Open it through a local server or the live website.':'The company list did not load. Refresh the page to try again.'});
+</script>
+</body>
+</html>
