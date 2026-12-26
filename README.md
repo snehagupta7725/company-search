@@ -2,7 +2,7 @@
 
 Find a company by its name, old name or company number, even if you spell it slightly wrong. The data is a list of 600 made-up companies.
 
-**Live page:** https://YOUR-USERNAME.github.io/YOUR-REPO/
+**Live page:** https://snehagupta7725.github.io/company-search/
 
 ## What it does
 
